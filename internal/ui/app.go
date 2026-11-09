@@ -390,66 +390,84 @@ func (a *App) aggregatePickList() []domain.PickItem {
 	}
 
 	sort.SliceStable(items, func(i, j int) bool {
-		gi, li, mi, si := a.locationSortKey(items[i].Location)
-		gj, lj, mj, sj := a.locationSortKey(items[j].Location)
-		if gi != gj {
-			return gi < gj
-		}
-		if li != lj {
-			return li < lj
-		}
-		if mi != mj {
-			return mi < mj
-		}
-		if si != sj {
-			return si < sj
-		}
-		return items[i].Name < items[j].Name
+		return pickItemLess(items[i], items[j])
 	})
 
 	return items
 }
 
-func (a *App) locationSortKey(location string) (group int, letter string, mainNum int, subNum int) {
+// pickRoute is the warehouse walking order. Descending aisles reverse both main and sub numbers.
+var pickRoute = []struct {
+	letter     string
+	descending bool
+}{
+	{"D", false},
+	{"G", true},
+	{"C", true},
+	{"B", false},
+	{"A", true},
+	{"Y", false},
+	{"F", false},
+}
+
+func pickItemLess(x, y domain.PickItem) bool {
+	gi, ai, li, mi, si := locationSortKey(x.Location)
+	gj, aj, lj, mj, sj := locationSortKey(y.Location)
+	if gi != gj {
+		return gi < gj
+	}
+	if ai != aj {
+		return ai < aj
+	}
+	if li != lj {
+		return li < lj
+	}
+	if mi != mj {
+		return mi < mj
+	}
+	if si != sj {
+		return si < sj
+	}
+	return x.Name < y.Name
+}
+
+func locationSortKey(location string) (group int, aisle int, label string, mainNum int, subNum int) {
 	location = strings.TrimSpace(strings.ToUpper(location))
 	if location == "" || location == "-" || location == "UNKN" {
-		return 2, "", 0, 0
+		return 2, 0, "", 0, 0
 	}
 	if len(location) < 2 {
-		return 1, location, 0, 0
+		return 1, 0, location, 0, 0
 	}
 
-	letter = location[:1]
-	rest := location[1:]
-	parts := strings.SplitN(rest, ".", 2)
+	aisle, descending, ok := routeAisle(location[:1])
+	if !ok {
+		return 1, 0, location, 0, 0
+	}
 
-	main, err := strconv.Atoi(parts[0])
+	parts := strings.SplitN(location[1:], ".", 2)
+	mainNum, err := strconv.Atoi(parts[0])
 	if err != nil {
-		return 1, location, 0, 0
+		return 1, 0, location, 0, 0
 	}
-	mainNum = main
-
 	if len(parts) > 1 {
 		subNum, _ = strconv.Atoi(parts[1])
 	}
 
-	if rowUsesDescendingRoute(letter) {
-		mainNum = -mainNum
+	if descending {
+		mainNum, subNum = -mainNum, -subNum
 	}
 
-	return 0, letter, mainNum, subNum
+	return 0, aisle, "", mainNum, subNum
 }
 
-func rowUsesDescendingRoute(letter string) bool {
-	letter = strings.TrimSpace(strings.ToUpper(letter))
-	if len(letter) != 1 {
-		return false
+func routeAisle(letter string) (index int, descending bool, ok bool) {
+	for i, step := range pickRoute {
+		if step.letter == letter {
+			return i, step.descending, true
+		}
 	}
-	row := int(letter[0] - 'A')
-	if row < 0 || row > 25 {
-		return false
-	}
-	return row%2 == 1
+	return 0, false, false
 }
 
 func (a *App) onTabChanged(tab *container.TabItem) {

@@ -8,3 +8,4 @@ app.log
 /bin/*
 !/bin/pickcart
 !/bin/pickcart.libs/
+.amp/portals/*

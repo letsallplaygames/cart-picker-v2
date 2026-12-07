@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb (Debian, x86_64) to build and test PickCart.
+# Runs on fresh and stale snapshots, so every step skips work already done.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+step() { printf '\n==> %s\n' "$*"; STEP_START=$SECONDS; }
+done_step() { printf '    (%ss)\n' "$((SECONDS - STEP_START))"; }
+
+# System packages: cgo toolchain plus the X11/OpenGL headers Fyne's GLFW driver needs.
+# The rpi_ws281x LED library is not installed; builds without the ws2811 tag use the stub LED controller.
+step "System packages"
+packages=(build-essential pkg-config libgl1-mesa-dev libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libxxf86vm-dev)
+missing=()
+for pkg in "${packages[@]}"; do
+  dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed' || missing+=("$pkg")
+done
+if ((${#missing[@]})); then
+  echo "Installing: ${missing[*]}"
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}"
+else
+  echo "All present"
+fi
+done_step
+
+# Go: the version pinned by the go directive in go.mod.
+step "Go toolchain"
+go_version="go$(awk '$1 == "go" { print $2; exit }' go.mod)"
+if [[ "$(/usr/local/go/bin/go env GOVERSION 2>/dev/null || true)" != "$go_version" ]]; then
+  echo "Installing $go_version"
+  tmp="$(mktemp -d)"
+  curl -fsSL --compressed -o "$tmp/go.tgz" "https://go.dev/dl/${go_version}.linux-amd64.tar.gz"
+  sudo rm -rf /usr/local/go
+  sudo tar -C /usr/local -xzf "$tmp/go.tgz"
+  rm -rf "$tmp"
+else
+  echo "$go_version already installed"
+fi
+# /usr/local/bin is already on PATH for Amp, login shells, and services.
+sudo ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
+export GOTOOLCHAIN=local
+done_step
+
+step "Go modules"
+go mod download
+done_step
+
+# Warm the build cache (the cgo GLFW build is the slow part) so agents start with fast builds and tests.
+step "Build and compile tests"
+go build ./...
+go test -count=1 -run '^$' ./... >/dev/null
+done_step
